@@ -161,7 +161,7 @@ public:
         if (values.size() == 0) {
             oss << "";
         } else {
-            oss << values[0];
+            oss << convertToString(values[0]); // ttprisk: the first entry at full precision too
             for (Size i = 1; i < values.size(); i++) {
                 oss << ", " << convertToString(values[i]);
             }

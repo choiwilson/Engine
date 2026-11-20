@@ -31,6 +31,7 @@
 
 #include <map>
 #include <set>
+#include <string>
 
 namespace ore::data {
 class DateGrid;
@@ -167,5 +168,16 @@ private:
     QuantLib::ext::shared_ptr<FixingManager> fixingManager_;
     bool resetAfterEachPath_ = true;
 };
+//! ttprisk: valuation outcome report. One trade's outcome, taken from ORE's own error state.
+struct ValuationOutcome {
+    std::string status = "ok"; // ok, build_error, t0_error or sample_error
+    QuantLib::Size failedSamples = 0;
+    std::string exceptionType; // the exception type ORE's structured trade error gives; empty when ok
+};
+
+//! ttprisk: valuation outcome report. One outcome per portfolio trade, by trade id.
+std::map<std::string, ValuationOutcome> valuationOutcomes(const ore::data::Portfolio& portfolio,
+                                                          const ValuationEngine::Errors& errors);
+
 } // namespace analytics
 } // namespace ore

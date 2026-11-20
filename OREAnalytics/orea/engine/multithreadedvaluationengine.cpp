@@ -269,6 +269,7 @@ void MultiThreadedValuationEngine::buildCube(
     // pricing stats accumulated in worker threads
     std::vector<std::map<std::string, std::pair<std::size_t, unsigned long long>>> workerPricingStats(
         eff_nThreads);
+    std::vector<std::map<std::string, ValuationOutcome>> workerOutcomes(eff_nThreads); // ttprisk: outcome report
 
     // get obs mode of main thread, so that we can set this mode in the worker threads below
     ore::analytics::ObservationMode::Mode obsMode = ore::analytics::ObservationMode::instance().mode();
@@ -283,7 +284,7 @@ void MultiThreadedValuationEngine::buildCube(
 
         auto job = [this, &cpuIds, obsMode, includeTodaysCashFlows, localIncRefDateEvents, dryRun, &calculators,
                     errorPolicy, &cptyCalculators, mporStickyDate, &portfoliosAsString, &scenarioGenerators, &loaders,
-                    &workerPricingStats, &progressIndicator](int id) -> resultType {
+                    &workerPricingStats, &workerOutcomes, &progressIndicator](int id) -> resultType {
 
             setThreadCpuAffinity(id, cpuIds, "[MULTITHREADING]");
 
@@ -349,11 +350,13 @@ void MultiThreadedValuationEngine::buildCube(
 
                 // build mini-cube
 
+                ValuationEngine::Errors errors; // ttprisk: valuation outcome report
                 valEngine->buildCube(portfolio, miniCubes_[id], calculators(id, portfolio), errorPolicy, mporStickyDate,
                                      miniNettingSetCubes_[id], miniCptyCubes_[id],
                                      cptyCalculators ? cptyCalculators()
                                                      : std::vector<QuantLib::ext::shared_ptr<CounterpartyCalculator>>(),
-                                     dryRun);
+                                     dryRun, &errors);
+                workerOutcomes[id] = ore::analytics::valuationOutcomes(*portfolio, errors);
 
                 // set pricing stats for val engine run
 
@@ -410,6 +413,10 @@ void MultiThreadedValuationEngine::buildCube(
 
     // LOG("Stop thread pool");
     // threadPool.stop(true);
+
+    valuationOutcomes_.clear(); // ttprisk: valuation outcome report, trades are split between the threads
+    for (auto const& w : workerOutcomes)
+        valuationOutcomes_.insert(w.begin(), w.end());
 
     // set updated pricing stats in original portfolio
 

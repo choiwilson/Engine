@@ -94,6 +94,9 @@ public:
 
     // TODO: add error reporting as in single-threaded engine
 
+    //! ttprisk: valuation outcome report. One outcome per portfolio trade, from every thread's engine
+    const std::map<std::string, ValuationOutcome>& valuationOutcomes() const { return valuationOutcomes_; }
+
     // result netting cubes (might be null, if nettingSetCubeFactory is returning null)
     std::vector<QuantLib::ext::shared_ptr<ore::analytics::NPVCube>> outputNettingSetCubes() const {
         return miniNettingSetCubes_;
@@ -143,6 +146,7 @@ private:
     std::vector<QuantLib::ext::shared_ptr<ore::analytics::NPVCube>> miniCubes_;
     std::vector<QuantLib::ext::shared_ptr<ore::analytics::NPVCube>> miniNettingSetCubes_;
     std::vector<QuantLib::ext::shared_ptr<ore::analytics::NPVCube>> miniCptyCubes_;
+    std::map<std::string, ValuationOutcome> valuationOutcomes_;
 };
 
 } // namespace analytics

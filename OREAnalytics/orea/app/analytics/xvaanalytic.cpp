@@ -818,6 +818,10 @@ XvaAnalyticImpl::classicRun(const QuantLib::ext::shared_ptr<Portfolio>& portfoli
         classicPortfolio_->add(trade);
     QL_REQUIRE(analytic()->market(), "today's market not set");
     classicPortfolio_->build(engineFactory(), "analytic/" + label(), true, inputs_->useAtParCouponsTrades());
+    classicBuildFailed_.clear(); // ttprisk: valuation outcome report
+    for (const auto& [tradeId, trade] : portfolio->trades())
+        if (!classicPortfolio_->has(tradeId))
+            classicBuildFailed_.insert(tradeId);
     Date maturityDate = inputs_->asof();
     if (inputs_->portfolioFilterDate() != Null<Date>())
         maturityDate = inputs_->portfolioFilterDate();
@@ -896,6 +900,7 @@ void XvaAnalyticImpl::buildClassicCube(const QuantLib::ext::shared_ptr<Portfolio
                                                                      ConsoleLog::instance().progressBarWidth());
     auto progressLog = QuantLib::ext::make_shared<ProgressLog>("XVA: Building cube", 100, oreSeverity::notice);
 
+    std::map<std::string, ValuationOutcome> outcomes; // ttprisk: valuation outcome report
     if (inputs_->nThreads() == 1) {
 
         // single-threaded engine run
@@ -905,9 +910,11 @@ void XvaAnalyticImpl::buildClassicCube(const QuantLib::ext::shared_ptr<Portfolio
             QuantLib::ext::make_shared<FixingManager>(inputs_->asof(), FixingManager::Mode::BackwardFlat));
         engine.registerProgressIndicator(progressBar);
         engine.registerProgressIndicator(progressLog);
+        ValuationEngine::Errors errors; // ttprisk: valuation outcome report
         engine.buildCube(portfolio, cube_, calculators(0, portfolio), ValuationEngine::ErrorPolicy::RemoveAll,
                          analytic()->configurations().scenarioGeneratorData->withMporStickyDate(), nettingSetCube_,
-                         cptyCube_, cptyCalculators());
+                         cptyCube_, cptyCalculators(), false, &errors);
+        outcomes = valuationOutcomes(*portfolio, errors);
     } else {
 
         // multi-threaded engine run
@@ -960,12 +967,26 @@ void XvaAnalyticImpl::buildClassicCube(const QuantLib::ext::shared_ptr<Portfolio
                          analytic()->configurations().scenarioGeneratorData->withMporStickyDate());
 
         cube_ = QuantLib::ext::make_shared<JointNPVCube>(engine.outputCubes(), portfolio->ids());
+        outcomes = engine.valuationOutcomes();
 
         if (xvaVars->storeSurvivalProbabilities_)
             cptyCube_ = QuantLib::ext::make_shared<JointNPVCube>(
                 engine.outputCptyCubes(), portfolio->counterparties(), false,
                 [](Real a, Real x) { return std::max(a, x); }, 0.0);
     }
+
+    // ttprisk: valuation outcome report, one row per portfolio trade (valuation_outcomes.csv)
+    auto outcomeReport = QuantLib::ext::make_shared<InMemoryReport>(inputs_->reportBufferSize());
+    outcomeReport->addColumn("trade_id", string())
+        .addColumn("status", string())
+        .addColumn("failed_samples", Size())
+        .addColumn("exception_type", string());
+    for (auto const& tradeId : classicBuildFailed_) // dropped by the build (buildFailedTrades = false)
+        outcomes.emplace(tradeId, ValuationOutcome{"build_error", 0, "Error building trade"});
+    for (auto const& [tradeId, o] : outcomes)
+        outcomeReport->next().add(tradeId).add(o.status).add(o.failedSamples).add(o.exceptionType);
+    outcomeReport->end();
+    analytic()->addReport(LABEL, "valuation_outcomes", outcomeReport);
 
     CONSOLE("OK");
 

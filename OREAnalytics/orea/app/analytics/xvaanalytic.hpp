@@ -237,6 +237,7 @@ protected:
     QuantLib::Handle<CrossAssetModel> model_;
     QuantLib::ext::shared_ptr<ScenarioGenerator> scenarioGenerator_;
     QuantLib::ext::shared_ptr<Portfolio> amcPortfolio_, classicPortfolio_;
+    std::set<std::string> classicBuildFailed_; // ttprisk: valuation outcome report, trades the build dropped
     QuantLib::ext::shared_ptr<NPVCube> cube_, nettingSetCube_, cptyCube_, amcCube_;
     QuantLib::ext::shared_ptr<AggregationScenarioData> scenarioData_;
     QuantLib::ext::shared_ptr<CubeInterpretation> cubeInterpreter_;

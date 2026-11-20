@@ -25,6 +25,7 @@
 #include <orea/scenario/scenariosimmarket.hpp>
 
 #include <ored/portfolio/compositeinstrumentwrapper.hpp>
+#include <ored/portfolio/failedtrade.hpp>
 #include <ored/portfolio/optionwrapper.hpp>
 #include <ored/portfolio/portfolio.hpp>
 #include <ored/portfolio/structuredtradeerror.hpp>
@@ -483,6 +484,32 @@ void ValuationEngine::populateCube(
     }
 
     timings.pricingTime += data::os::nanosecondsClock() - t8;
+}
+
+std::map<std::string, ValuationOutcome> valuationOutcomes(const Portfolio& portfolio,
+                                                          const ValuationEngine::Errors& errors) {
+    std::map<std::string, ValuationOutcome> outcomes;
+    std::vector<Size> failedSamples(portfolio.size(), 0); // under RemoveAll a trade stops after its first one
+    for (auto const& e : errors.samples)
+        if (e.first < failedSamples.size())
+            ++failedSamples[e.first];
+    Size i = 0;
+    for (auto const& [tradeId, trade] : portfolio.trades()) { // the engine's trade index order
+        ValuationOutcome& o = outcomes[tradeId];
+        o.failedSamples = failedSamples[i];
+        if (QuantLib::ext::dynamic_pointer_cast<FailedTrade>(trade)) {
+            o.status = "build_error";
+            o.exceptionType = "Error building trade";
+        } else if (errors.t0.count(i) > 0) {
+            o.status = "t0_error";
+            o.exceptionType = "ScenarioValuation";
+        } else if (o.failedSamples > 0) {
+            o.status = "sample_error";
+            o.exceptionType = "ScenarioValuation";
+        }
+        ++i;
+    }
+    return outcomes;
 }
 
 } // namespace analytics

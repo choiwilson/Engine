@@ -130,6 +130,29 @@ private:
     Size index_;
 };
 
+//! ttprisk: exact-date flow depth
+/*! The sum of the trade's leg cash flows paid exactly on the valuation date, at ORE's own amounts under the
+    scenario, converted to base at the scenario's FX and divided by the numeraire like the NPV depth: the flows
+    QuantLib's includeReferenceDateEvents and includeTodaysCashFlows settings exclude from the NPV on that date
+    (TTPrisk Epic 8, "Extraction from ORE"). Nothing is written at t0.
+*/
+class ExactDateFlowCalculator : public ValuationCalculator {
+public:
+    ExactDateFlowCalculator(const std::string& baseCcyCode, Size index) : baseCcyCode_(baseCcyCode), index_(index) {}
+    void calculate(const QuantLib::ext::shared_ptr<Trade>& trade, Size tradeIndex,
+                   const QuantLib::ext::shared_ptr<SimMarket>& simMarket, QuantLib::ext::shared_ptr<NPVCube>& outputCube,
+                   QuantLib::ext::shared_ptr<NPVCube>& outputCubeNettingSet, const Date& date, Size dateIndex,
+                   Size sample, bool isCloseOut = false) override;
+    void calculateT0(const QuantLib::ext::shared_ptr<Trade>&, Size, const QuantLib::ext::shared_ptr<SimMarket>&,
+                     QuantLib::ext::shared_ptr<NPVCube>&, QuantLib::ext::shared_ptr<NPVCube>&) override {}
+    void init(const QuantLib::ext::shared_ptr<Portfolio>&, const QuantLib::ext::shared_ptr<SimMarket>&) override {}
+    void initScenario() override {}
+
+private:
+    std::string baseCcyCode_;
+    Size index_;
+};
+
 //! NPVCalculatorFXT0
 /*! Calculate the NPV of the given trade, convert to base currency USING T0 RATES and divide by the numeraire
  *  This can sometimes be useful for finite difference ("bump-revalue") sensitivities

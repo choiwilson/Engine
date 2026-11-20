@@ -78,6 +78,7 @@ struct XvaVariables : public InputVariables {
     std::string exposureObservationModel_ = "Disable";
     std::string nettingSetId_;
     bool storeFlows_ = false;
+    bool exactDateFlows_ = false; // ttprisk: exact-date flow depth
     bool storeExerciseValues_ = false;
     bool storeSensis_ = false;
     bool allowPartialScenarios_ = false;

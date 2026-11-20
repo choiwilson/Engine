@@ -136,6 +136,7 @@ void XvaVariables::loadVariablesImpl(const QuantLib::ext::shared_ptr<InputParame
     inputs->loadParameter<string>(exposureObservationModel_, "simulation", "observationModel", false);
 
     inputs->loadParameter<bool>(storeFlows_, "simulation", "storeFlows", false, parseBool);
+    inputs->loadParameter<bool>(exactDateFlows_, "simulation", "exactDateFlows", false, parseBool); // ttprisk
     inputs->loadParameter<bool>(storeExerciseValues_, "simulation", "storeExerciseValues", false, parseBool);
     inputs->loadParameter<bool>(storeSensis_, "simulation", "storeSensis", false, parseBool);
     inputs->loadParameter<bool>(allowPartialScenarios_, "simulation", "allowPartialScenarios", false, parseBool);
@@ -697,6 +698,9 @@ void XvaAnalyticImpl::initCubeDepth() {
     if (cubeDepth_ == 0) {
         LOG("XVA: Set cube depth");
         cubeDepth_ = cubeInterpreter_->requiredNpvCubeDepth();
+        auto xvaVars = ext::dynamic_pointer_cast<XvaVariables>(inputVariables_);
+        if (xvaVars && xvaVars->exactDateFlows_)
+            ++cubeDepth_; // ttprisk: exact-date flow depth, the index after ORE's own depths
         LOG("XVA: Cube depth set to: " << cubeDepth_);
     }
 }
@@ -859,6 +863,9 @@ void XvaAnalyticImpl::buildClassicCube(const QuantLib::ext::shared_ptr<Portfolio
         if (xvaVars->storeFlows_)
             calculators.push_back(QuantLib::ext::make_shared<CashflowCalculator>(
                 xvaVars->exposureBaseCurrency_, inputs_->asof(), grid_, cubeInterpreter_->mporFlowsIndex()));
+        if (xvaVars->exactDateFlows_) // ttprisk: exact-date flow depth
+            calculators.push_back(QuantLib::ext::make_shared<ExactDateFlowCalculator>(
+                xvaVars->exposureBaseCurrency_, cubeInterpreter_->requiredNpvCubeDepth()));
 	    // Ensure that the NPV calculator is executed before the exercise calculator
         if (xvaVars->storeExerciseValues_)
             calculators.push_back(QuantLib::ext::make_shared<ExerciseCalculator>(

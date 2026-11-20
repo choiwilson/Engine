@@ -104,6 +104,25 @@ Real ExerciseCalculator::npv(Size tradeIndex, const QuantLib::ext::shared_ptr<Tr
     return exerciseValue * fx / numeraire;
 }
 
+void ExactDateFlowCalculator::calculate(const QuantLib::ext::shared_ptr<Trade>& trade, Size tradeIndex,
+                                        const QuantLib::ext::shared_ptr<SimMarket>& simMarket,
+                                        QuantLib::ext::shared_ptr<NPVCube>& outputCube,
+                                        QuantLib::ext::shared_ptr<NPVCube>& outputCubeNettingSet, const Date& date,
+                                        Size dateIndex, Size sample, bool isCloseOut) {
+    if (isCloseOut)
+        return;
+    Real flow = 0.0;
+    for (Size i = 0; i < trade->legs().size(); ++i) {
+        const std::string& ccy = trade->legCurrencies()[i];
+        Real fx = ccy == baseCcyCode_ ? 1.0 : simMarket->fxRate(ccy + baseCcyCode_)->value();
+        for (auto const& cf : trade->legs()[i])
+            if (cf->date() == date)
+                flow += (trade->legPayers()[i] ? -1.0 : 1.0) * cf->amount() * fx;
+    }
+    Real multiplier = trade->instrument()->multiplier() * trade->instrument()->multiplier2();
+    outputCube->set(flow * multiplier / simMarket->numeraire(), tradeIndex, dateIndex, sample, index_);
+}
+
 void CashflowCalculator::calculate(const QuantLib::ext::shared_ptr<Trade>& trade, Size tradeIndex,
                                    const QuantLib::ext::shared_ptr<SimMarket>& simMarket,
                                    QuantLib::ext::shared_ptr<NPVCube>& outputCube,

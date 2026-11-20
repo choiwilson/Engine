@@ -26,6 +26,7 @@
 #include <ql/math/rounding.hpp>
 
 #include <boost/variant/static_visitor.hpp>
+#include <charconv>
 #include <boost/algorithm/string/join.hpp>
 
 using std::string;
@@ -52,7 +53,11 @@ public:
         if (d == QuantLib::Null<Real>() || !std::isfinite(d)) {
             fprintNull();
         } else {
-            if(scientific_) {
+            if (rounding_.precision() == static_cast<int>(Report::roundTripPrecision)) {
+                char buf[32];
+                char* end = std::to_chars(buf, buf + sizeof(buf), d).ptr;
+                fprintf(fp_, "%.*s", static_cast<int>(end - buf), buf);
+            } else if(scientific_) {
                 fprintf(fp_, "%.*e", rounding_.precision(), d);
             } else {
                 Real r = rounding_(d);

@@ -66,6 +66,8 @@ public:
     typedef boost::variant<Size, Real, string, Date, Period> ReportType;
 
     virtual ~Report() {}
+    //! ttprisk: a column precision that prints a Real in shortest round-trip form (std::to_chars, as saveCube)
+    static constexpr Size roundTripPrecision = 100;
     virtual Report& addColumn(const string& name, const ReportType&, Size precision = 0, bool scientific = false) = 0;
     virtual Report& next() = 0;
     virtual Report& add(const ReportType& rt) = 0;

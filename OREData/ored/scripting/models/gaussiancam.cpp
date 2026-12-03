@@ -29,6 +29,9 @@
 #include <ored/utilities/to_string.hpp>
 
 #include <ql/math/comparison.hpp>
+#include <ql/math/matrixutilities/pseudosqrt.hpp>
+#include <ql/math/matrixutilities/symmetricschurdecomposition.hpp>
+#include <ql/math/randomnumbers/rngtraits.hpp>
 #include <ql/quotes/simplequote.hpp>
 #include <qle/cashflows/averageonindexedcoupon.hpp>
 #include <qle/cashflows/averageonindexedcouponpricer.hpp>
@@ -345,30 +348,96 @@ void GaussianCam::populatePathValues(const Size nSamples, std::map<Date, std::ve
             }
         } else {
 
-            // simple linear interpolation of injected paths, TODO explore the usage of Brownian Bridges here
-
-            std::vector<Real> relevantPathTimes;
-            std::vector<Size> relevantPathIndices;
-
-            for (Size j = 0; j < injectedPathRelevantTimeIndexes_->size(); ++j) {
-                size_t pathIdx = (*injectedPathRelevantPathIndexes_)[j];
-                size_t timeIdx = (*injectedPathRelevantTimeIndexes_)[j];
-                relevantPathTimes.push_back((*injectedPathTimes_)[timeIdx]);
-                relevantPathIndices.push_back(pathIdx);
+            // ttprisk: bridge/2 between the injected path times (TTPrisk story 8.5c), not linear interpolation.
+            // A date between two injected times is drawn from the model's exact transition conditioned on the
+            // previous date's state and the next injected state, in date order (the joint law of the state
+            // process given the injected values), a date after the last one from the transition alone; an
+            // injected time keeps its value. Normals from MersenneTwister seeded by Seed, unused otherwise here.
+            const Size n = process->size(), none = Null<Size>();
+            const Real tol = 1E-6;
+            auto orig = QuantLib::ext::dynamic_pointer_cast<CrossAssetStateProcess>(process);
+            auto cap = QuantLib::ext::make_shared<CrossAssetStateProcess>(
+                cam_.currentLink(), orig ? orig->gridDayCounter() : std::nullopt); // no cached moments
+            std::vector<Real> kt(1, 0.0); // knots: t = 0, then the relevant injected times
+            for (auto j : *injectedPathRelevantTimeIndexes_) {
+                QL_REQUIRE((*injectedPathTimes_)[j] > kt.back() + tol, "GaussianCam: injected times must increase");
+                kt.push_back((*injectedPathTimes_)[j]);
             }
-            Array y(relevantPathTimes.size());
-            auto pathInterpolator =
-                LinearFlat().interpolate(relevantPathTimes.begin(), relevantPathTimes.end(), y.begin());
-            pathInterpolator.enableExtrapolation();
+            const Array x0 = cap->initialValues();
+            auto knot = [&](Size b, Size i) {
+                Array x = x0;
+                for (Size k = 0; b > 0 && k < n; ++k)
+                    x[k] = (*injectedPaths_)[(*injectedPathRelevantPathIndexes_)[b - 1]]
+                                            [projectedStateProcessIndices_[k]][i];
+                return x;
+            };
+            auto transition = [&](Real s, Real u, Matrix& A, Array& c, Matrix& S) {
+                c = cap->expectation(s, Array(n, 0.0), u - s);
+                A = Matrix(n, n);
+                for (Size k = 0; k < n; ++k) {
+                    Array e(n, 0.0);
+                    e[k] = 1.0;
+                    Array col = cap->expectation(s, e, u - s) - c;
+                    std::copy(col.begin(), col.end(), A.column_begin(k));
+                }
+                S = cap->covariance(s, Array(n, 0.0), u - s);
+            };
+            struct Step {
+                Size from, to; // knot indices, from = none: the previous date; to = none: no right endpoint
+                bool atKnot;
+                Matrix P, E, L;
+                Array m0;
+            };
+            std::vector<Step> steps;
+            Size draws = 0;
+            for (Size j = 0; j + 1 < times.size(); ++j) {
+                Real t = times[j + 1];
+                Size b = std::lower_bound(kt.begin(), kt.end(), t - tol) - kt.begin(), a = b - 1;
+                Step st{none, b < kt.size() ? b : none, b < kt.size() && kt[b] <= t + tol, {}, {}, {}, {}};
+                if (!st.atKnot) {
+                    Real s = j > 0 && times[j] >= kt[a] - tol ? times[j] : kt[a];
+                    st.from = j > 0 && times[j] >= kt[a] - tol ? none : a;
+                    Matrix A1, S1, A2, S2;
+                    Array c1, c2;
+                    transition(s, t, A1, c1, S1);
+                    st.P = A1, st.m0 = c1, st.E = Matrix(n, n, 0.0);
+                    if (st.to != none) {
+                        transition(t, kt[b], A2, c2, S2);
+                        SymmetricSchurDecomposition d(A2 * S1 * transpose(A2) + S2);
+                        Matrix pinv(n, n, 0.0);
+                        for (Size k = 0; k < n; ++k)
+                            if (d.eigenvalues()[k] > 1E-14 * d.eigenvalues()[0])
+                                for (Size r = 0; r < n; ++r)
+                                    for (Size q = 0; q < n; ++q)
+                                        pinv[r][q] += d.eigenvectors()[r][k] * d.eigenvectors()[q][k] /
+                                                      d.eigenvalues()[k];
+                        st.E = S1 * transpose(A2) * pinv;
+                        Matrix R = Matrix(n, n, 0.0) - st.E * A2;
+                        for (Size k = 0; k < n; ++k)
+                            R[k][k] += 1.0;
+                        st.P = R * A1, st.m0 = R * c1 - st.E * c2, S1 = R * S1;
+                    }
+                    st.L = pseudoSqrt(0.5 * (S1 + transpose(S1)), SalvagingAlgorithm::Spectral);
+                    draws += n;
+                }
+                steps.push_back(st);
+            }
+            auto gen = PseudoRandom::make_sequence_generator(std::max<Size>(draws, 1), params_.seed + 1);
             for (Size i = 0; i < nSamples; ++i) {
-                for (Size k = 0; k < process->size(); ++k) {
-                    for (Size j = 0; j < relevantPathTimes.size(); ++j) {
-                        y[j] = (*injectedPaths_)[relevantPathIndices[j]][projectedStateProcessIndices_[k]][i];
+                const auto& z = gen.nextSequence().value;
+                Size zi = 0;
+                for (Size j = 0; j < steps.size(); ++j) {
+                    const Step& st = steps[j];
+                    Array x = st.atKnot ? knot(st.to, i) : knot(st.from == none ? 0 : st.from, i);
+                    if (!st.atKnot) {
+                        for (Size k = 0; st.from == none && k < n; ++k)
+                            x[k] = pathValues[j - 1][k][i];
+                        Array w(z.begin() + zi, z.begin() + zi + n);
+                        zi += n;
+                        x = st.P * x + st.m0 + st.L * w + (st.to == none ? Array(n, 0.0) : st.E * knot(st.to, i));
                     }
-                    pathInterpolator.update();
-                    for (Size j = 0; j < times.size() - 1; ++j) {
-                        pathValues[j][k][i] = pathInterpolator(times[j + 1]);
-                    }
+                    for (Size k = 0; k < n; ++k)
+                        pathValues[j][k][i] = x[k];
                 }
             }
         }

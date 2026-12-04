@@ -1228,6 +1228,10 @@ Matrix pcaCoordinateTransform(const std::vector<const RandomVariable*>& regresso
             cov(i, j) = cov(j, i) = covariance(*regressor[i], *regressor[j]).at(0);
         }
     }
+    Array s(cov.rows()); // ttprisk: the PCA of the correlations, so that the cutoff is scale-free (TTPrisk 8.5c)
+    for (Size i = 0; i < s.size(); ++i) // a numerically constant regressor (CV below 1e-8) is left unscaled
+        s[i] = cov(i, i) > 1E-16 * std::pow(expectation(*regressor[i]).at(0), 2) ? 1.0 / std::sqrt(cov(i, i)) : 1.0;
+    for (Size i = 0; i < s.size(); ++i) for (Size j = 0; j < s.size(); ++j) cov(i, j) *= s[i] * s[j];
 
     QuantLib::SymmetricSchurDecomposition schur(cov);
     Real totalVariance = std::accumulate(schur.eigenvalues().begin(), schur.eigenvalues().end(), 0.0);
@@ -1241,6 +1245,7 @@ Matrix pcaCoordinateTransform(const std::vector<const RandomVariable*>& regresso
     Matrix result(keep, regressor.size());
     for (Size i = 0; i < keep; ++i) {
         std::copy(schur.eigenvectors().column_begin(i), schur.eigenvectors().column_end(i), result.row_begin(i));
+        for (Size j = 0; j < s.size(); ++j) result(i, j) *= s[j]; // ttprisk: applied to the regressors as given
     }
     return result;
 }

@@ -2080,11 +2080,13 @@ void ScriptedTradeEngineBuilder::buildGaussianCamAMC(
             projectedModel->discretization() == CrossAssetModel::Discretization::Exact ? 0 : timeStepsPerYear_,
             enableCgOptimization_);
     } else {
-        model_ = QuantLib::ext::make_shared<GaussianCam>(
+        auto gaussianCam = QuantLib::ext::make_shared<GaussianCam>(
             projectedModel, modelSize_, modelCcys_, modelCurves_, modelFxSpots_, modelIrIndices_, modelInfIndices_,
             modelIndices_, modelIndicesCurrencies_, simulationDates_, iborFallbackConfig, projectedStateProcessIndices,
             conditionalExpectationModelStates, params_,
             projectedModel->discretization() == CrossAssetModel::Discretization::Exact ? 0 : timeStepsPerYear_);
+        gaussianCam->bridgeCam = Handle<CrossAssetModel>(amcCam_); // ttprisk: one bridge of the run's full state
+        model_ = gaussianCam;
     }
 
     DLOG("built GuassianCam model as projection of xva evolution model");

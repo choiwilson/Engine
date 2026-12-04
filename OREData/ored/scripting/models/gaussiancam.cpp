@@ -353,11 +353,11 @@ void GaussianCam::populatePathValues(const Size nSamples, std::map<Date, std::ve
             // previous date's state and the next injected state, in date order (the joint law of the state
             // process given the injected values), a date after the last one from the transition alone; an
             // injected time keeps its value. Normals from MersenneTwister seeded by Seed, unused otherwise here.
-            const Size n = process->size(), none = Null<Size>();
+            const Size n = bridgeCam->stateProcess()->size(), none = Null<Size>();
             const Real tol = 1E-6;
             auto orig = QuantLib::ext::dynamic_pointer_cast<CrossAssetStateProcess>(process);
             auto cap = QuantLib::ext::make_shared<CrossAssetStateProcess>(
-                cam_.currentLink(), orig ? orig->gridDayCounter() : std::nullopt); // no cached moments
+                bridgeCam.currentLink(), orig ? orig->gridDayCounter() : std::nullopt); // no cached moments
             std::vector<Real> kt(1, 0.0); // knots: t = 0, then the relevant injected times
             for (auto j : *injectedPathRelevantTimeIndexes_) {
                 QL_REQUIRE((*injectedPathTimes_)[j] > kt.back() + tol, "GaussianCam: injected times must increase");
@@ -368,7 +368,7 @@ void GaussianCam::populatePathValues(const Size nSamples, std::map<Date, std::ve
                 Array x = x0;
                 for (Size k = 0; b > 0 && k < n; ++k)
                     x[k] = (*injectedPaths_)[(*injectedPathRelevantPathIndexes_)[b - 1]]
-                                            [projectedStateProcessIndices_[k]][i];
+                                            [k][i];
                 return x;
             };
             auto transition = [&](Real s, Real u, Matrix& A, Array& c, Matrix& S) {
@@ -389,14 +389,20 @@ void GaussianCam::populatePathValues(const Size nSamples, std::map<Date, std::ve
                 Array m0;
             };
             std::vector<Step> steps;
-            Size draws = 0;
-            for (Size j = 0; j + 1 < times.size(); ++j) {
-                Real t = times[j + 1];
+            Size draws = 0, o = 0;
+            std::vector<Real> lt(1, 0.0); // ttprisk: the steps are every calendar day, one lattice for all trades;
+            std::vector<Size> slot;       // each step's place in pathValues (none: not a simulation date)
+            for (Date d = referenceDate_ + 1; d <= *effectiveSimulationDates_.rbegin(); ++d) {
+                lt.push_back(timeFromReference(d));
+                slot.push_back(effectiveSimulationDates_.count(d) ? o++ : none);
+            }
+            for (Size j = 0; j + 1 < lt.size(); ++j) {
+                Real t = lt[j + 1];
                 Size b = std::lower_bound(kt.begin(), kt.end(), t - tol) - kt.begin(), a = b - 1;
                 Step st{none, b < kt.size() ? b : none, b < kt.size() && kt[b] <= t + tol, {}, {}, {}, {}};
                 if (!st.atKnot) {
-                    Real s = j > 0 && times[j] >= kt[a] - tol ? times[j] : kt[a];
-                    st.from = j > 0 && times[j] >= kt[a] - tol ? none : a;
+                    Real s = j > 0 && lt[j] >= kt[a] - tol ? lt[j] : kt[a];
+                    st.from = j > 0 && lt[j] >= kt[a] - tol ? none : a;
                     Matrix A1, S1, A2, S2;
                     Array c1, c2;
                     transition(s, t, A1, c1, S1);
@@ -422,22 +428,22 @@ void GaussianCam::populatePathValues(const Size nSamples, std::map<Date, std::ve
                 }
                 steps.push_back(st);
             }
-            auto gen = PseudoRandom::make_sequence_generator(std::max<Size>(draws, 1), params_.seed + 1);
             for (Size i = 0; i < nSamples; ++i) {
+                auto gen = PseudoRandom::make_sequence_generator( // path i's own stream: (Seed, i), not the trade's
+                    std::max<Size>(draws, 1), ((params_.seed + 1) * 2654435761ULL + (i + 1) * 40503ULL) | 1ULL);
                 const auto& z = gen.nextSequence().value;
                 Size zi = 0;
+                Array x;
                 for (Size j = 0; j < steps.size(); ++j) {
                     const Step& st = steps[j];
-                    Array x = st.atKnot ? knot(st.to, i) : knot(st.from == none ? 0 : st.from, i);
+                    x = st.atKnot ? knot(st.to, i) : st.from == none ? x : knot(st.from, i);
                     if (!st.atKnot) {
-                        for (Size k = 0; st.from == none && k < n; ++k)
-                            x[k] = pathValues[j - 1][k][i];
                         Array w(z.begin() + zi, z.begin() + zi + n);
                         zi += n;
                         x = st.P * x + st.m0 + st.L * w + (st.to == none ? Array(n, 0.0) : st.E * knot(st.to, i));
                     }
-                    for (Size k = 0; k < n; ++k)
-                        pathValues[j][k][i] = x[k];
+                    for (Size k = 0; slot[j] != none && k < process->size(); ++k)
+                        pathValues[slot[j]][k][i] = x[projectedStateProcessIndices_[k]];
                 }
             }
         }

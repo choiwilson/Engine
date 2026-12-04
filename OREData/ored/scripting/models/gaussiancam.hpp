@@ -79,6 +79,7 @@ public:
     void injectPaths(const std::vector<QuantLib::Real>* pathTimes,
                      const std::vector<std::vector<QuantExt::RandomVariable>>* paths,
                      const std::vector<size_t>* pathIndexes, const std::vector<size_t>* timeIndexes) override;
+    Handle<CrossAssetModel> bridgeCam; // ttprisk: the full model whose state is bridged between injected times
 
 private:
     // ModelImpl interface implementation

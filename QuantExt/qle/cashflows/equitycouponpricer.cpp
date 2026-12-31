@@ -56,11 +56,13 @@ Rate EquityCouponPricer::swapletRate() {
         // projected dividends from today until the fixing end date
         additionalResultCache_.endFixingTotal = equityCurve_->fixing(coupon_->fixingEndDate(), false, true);
         dividends = additionalResultCache_.endFixingTotal - additionalResultCache_.endFixing;
-        // subtract projected dividends from today until the fixing start date
+        // a later period's dividends are those of the share held from its start, at the forward price ex dividends
         if (coupon_->fixingStartDate() > Settings::instance().evaluationDate()) {
             additionalResultCache_.startFixingTotal = equityCurve_->fixing(coupon_->fixingStartDate(), false, true);
             additionalResultCache_.startFixing = equityCurve_->fixing(coupon_->fixingStartDate(), false, false);
-            dividends -= (additionalResultCache_.startFixingTotal - additionalResultCache_.startFixing);
+            dividends = additionalResultCache_.startFixing / additionalResultCache_.startFixingTotal *
+                            additionalResultCache_.endFixingTotal -
+                        additionalResultCache_.endFixing;
         }
         additionalResultCache_.forecastDividends = dividends;
         // add historical dividends
